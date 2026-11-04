@@ -14,19 +14,27 @@ die() {
 # recover_session=clean to reconnect on its own, but verify it here so a dead
 # mount gets fixed (or at least reported as such) rather than surfacing as a
 # misleading "failed to create user home".
+#
+# Don't use mountpoint(1) to detect the mount: it stat()s the path, which fails
+# with EACCES on a dead mount, so it reports "not mounted" and a new mount gets
+# stacked on top of the dead one.  Read the mount table instead.
+is_mounted() {
+	awk -v m="${CEPHFS_ROOT}" '$2 == m { found = 1 } END { exit !found }' /proc/self/mounts
+}
+
 mount_healthy() {
-	mountpoint -q "${CEPHFS_ROOT}" || return 1
-	if grep -qs "^blocklisted: true" /sys/kernel/debug/ceph/*/status ; then
-		return 1
-	fi
+	is_mounted || return 1
 	timeout 30 stat -t "${MOUNTPOINT}" >/dev/null 2>&1
 }
 
 if ! mount_healthy ; then
 	echo "cephfs mount ${CEPHFS_ROOT} unhealthy, remounting"
-	if mountpoint -q "${CEPHFS_ROOT}" ; then
+	# Loop in case mounts are already stacked on the mountpoint.
+	for i in {1..5}; do
+		is_mounted || break
 		umount -f "${CEPHFS_ROOT}" || umount -l "${CEPHFS_ROOT}"
-	fi
+	done
+	is_mounted && die "cephfs mount ${CEPHFS_ROOT} unhealthy: unable to unmount"
 	mount "${CEPHFS_ROOT}" || die "cephfs mount ${CEPHFS_ROOT} unhealthy: remount failed"
 	mount_healthy || die "cephfs mount ${CEPHFS_ROOT} unhealthy after remount"
 	echo "cephfs mount ${CEPHFS_ROOT} remounted"
