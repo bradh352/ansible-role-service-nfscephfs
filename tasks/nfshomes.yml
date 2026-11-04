@@ -11,12 +11,25 @@
     path: /etc/fstab
     regexp: ".* /mnt/cephfs .*"
     line: "{{ nfscephfs_mons | join(',') }}:/{{ nfscephfs_cephfs_subdirectory }} /mnt/cephfs    ceph    name={{ nfscephfs_cephfs_username }},secret={{ nfscephfs_cephfs_key
-      }},rw,noatime,_netdev    0    0"
+      }},rw,noatime,_netdev,recover_session=clean    0    0"
   register: fstab
 
+# recover_session=clean lets the kernel client reconnect on its own after the
+# MDS blocklists it, instead of returning EACCES for everything until someone
+# remounts by hand.  It drops dirty data and caps on recovery, which is fine
+# for this mount since only createhomes.sh writes to it.
+#
+# `mount -a` skips filesystems that are already mounted, so an option change
+# would never take effect; remount explicitly instead.
 - name: "Mount"
   when: fstab.changed
-  ansible.builtin.command: "mount -a"
+  ansible.builtin.shell: |
+    set -e
+    if mountpoint -q /mnt/cephfs; then
+      umount /mnt/cephfs
+    fi
+    mount /mnt/cephfs
+  changed_when: true
 - name: "Create base home directory path"
   ansible.builtin.file:
     path: /mnt/cephfs/{{ nfscephfs_homes }}
