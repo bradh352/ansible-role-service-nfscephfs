@@ -1,0 +1,56 @@
+---
+# Shared directories in the exported subtree (e.g. a read-mostly tools tree),
+# created through the /mnt/cephfs kernel mount that nfshomes.yml sets up.
+# Clients reach them through the existing export as
+# <nfscephfs_hostname>:/<nfscephfs_cephfs_subdirectory>/<path>.
+
+- name: "Shared dirs: check that /mnt/cephfs is mounted"
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.mounts | selectattr('mount', 'equalto', '/mnt/cephfs') | list | length > 0
+    fail_msg: >-
+      nfscephfs_shared_dirs needs the /mnt/cephfs mount, which is only set up
+      when nfscephfs_homes is defined.
+
+- name: "Shared dirs: install attr for setfattr/getfattr"
+  ansible.builtin.package:
+    name: attr
+    state: present
+
+- name: "Shared dirs: create directories"
+  ansible.builtin.file:
+    path: "/mnt/cephfs/{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner | default('root') }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode | default('2775') }}"
+  loop: "{{ nfscephfs_shared_dirs }}"
+  loop_control:
+    label: "{{ item.path }}"
+  run_once: true
+
+# A CephFS quota is an xattr on the directory. Clients see EDQUOT once the
+# subtree reaches it. 0 or unset means no quota.
+- name: "Shared dirs: read current quota"
+  ansible.builtin.command: >-
+    getfattr --only-values -n ceph.quota.max_bytes /mnt/cephfs/{{ item.path }}
+  loop: "{{ nfscephfs_shared_dirs }}"
+  loop_control:
+    label: "{{ item.path }}"
+  register: _shared_dir_quota
+  changed_when: false
+  failed_when: false
+  run_once: true
+
+- name: "Shared dirs: set quota"
+  ansible.builtin.command: >-
+    setfattr -n ceph.quota.max_bytes -v {{ item.item.quota_bytes | int }}
+    /mnt/cephfs/{{ item.item.path }}
+  loop: "{{ _shared_dir_quota.results }}"
+  loop_control:
+    label: "{{ item.item.path }}"
+  when:
+    - item.item.quota_bytes is defined
+    - (item.stdout | default('') | trim) != (item.item.quota_bytes | int | string)
+  changed_when: true
+  run_once: true
