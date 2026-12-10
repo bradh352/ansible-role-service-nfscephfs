@@ -48,6 +48,17 @@ Backend data.
 - `nfscephfs_homes_groupdn`: Required if `nfscephfs_homes` set.  This is the
   groupdn to use to search for members to create homes, e.g.
   `cn=ipausers,cn=groups,cn=accounts,dc=bradhouse,dc=dev`
+- `nfscephfs_shared_dirs`: Optional.  Requires `nfscephfs_homes` (it uses the
+  same `/mnt/cephfs` mount).  A list of directories to create in the exported
+  subtree, e.g. a shared tools tree that clients mount as
+  `<nfscephfs_hostname>:/<nfscephfs_cephfs_subdirectory>/<path>`.
+  - `path`: Directory relative to `nfscephfs_cephfs_subdirectory`, e.g. `tools`.
+  - `group`: Owning group.  Must resolve on the NFS server (e.g. a FreeIPA group).
+  - `owner`: Optional.  Defaults to `root`.
+  - `mode`: Optional.  Defaults to `2775` (group-writable, world-readable,
+    setgid so new files inherit the group).
+  - `quota_bytes`: Optional.  CephFS quota (`ceph.quota.max_bytes`) on the
+    directory.  Unset leaves any existing quota alone.
 - `nfscephfs_cron`: The cron schedule to run the create homes script when
   `nfscephfs_homes` is defined.  Defaults to `15 * * * *`.  Should be different
   for each server to prevent parallel execution.

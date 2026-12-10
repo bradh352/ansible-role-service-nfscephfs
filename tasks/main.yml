@@ -92,3 +92,7 @@
 - name: "CephFS homes"
   ansible.builtin.include_tasks: "nfshomes.yml"
   when: nfscephfs_homes is defined
+
+- name: "Shared directories"
+  ansible.builtin.include_tasks: "shared_dirs.yml"
+  when: nfscephfs_shared_dirs | default([]) | length > 0

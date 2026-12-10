@@ -1,5 +1,10 @@
 ---
+# Only touch the mountpoint while nothing is mounted on it.  Once CephFS is
+# mounted, /mnt/cephfs *is* the exported subdirectory, so this would chmod the
+# share root to 0700 and lock non-root NFS clients out of their homes (and with
+# a blocklisted client it fails outright with EACCES).
 - name: "Create mountpoint for cephfs homes"
+  when: ansible_facts.mounts | selectattr('mount', 'equalto', '/mnt/cephfs') | list | length == 0
   ansible.builtin.file:
     path: /mnt/cephfs
     owner: root
@@ -11,12 +16,34 @@
     path: /etc/fstab
     regexp: ".* /mnt/cephfs .*"
     line: "{{ nfscephfs_mons | join(',') }}:/{{ nfscephfs_cephfs_subdirectory }} /mnt/cephfs    ceph    name={{ nfscephfs_cephfs_username }},secret={{ nfscephfs_cephfs_key
-      }},rw,noatime,_netdev    0    0"
+      }},rw,noatime,_netdev,recover_session=clean    0    0"
   register: fstab
 
+# recover_session=clean lets the kernel client reconnect on its own after the
+# MDS blocklists it, instead of returning EACCES for everything until someone
+# remounts by hand.  It drops dirty data and caps on recovery, which is fine
+# for this mount since only createhomes.sh writes to it.
+#
+# `mount -a` skips filesystems that are already mounted, so an option change
+# would never take effect; remount explicitly instead.
 - name: "Mount"
   when: fstab.changed
-  ansible.builtin.command: "mount -a"
+  ansible.builtin.shell: |
+    set -e
+    # Not mountpoint(1): it stat()s the path, which fails with EACCES on a
+    # blocklisted mount, so the dead mount would be skipped and a new one
+    # stacked on top of it.  Loop in case mounts are already stacked.
+    is_mounted() { awk '$2 == "/mnt/cephfs" { f = 1 } END { exit !f }' /proc/self/mounts; }
+    for i in 1 2 3 4 5; do
+      is_mounted || break
+      umount -f /mnt/cephfs || umount -l /mnt/cephfs
+    done
+    if is_mounted; then
+      echo "unable to unmount /mnt/cephfs" >&2
+      exit 1
+    fi
+    mount /mnt/cephfs
+  changed_when: true
 - name: "Create base home directory path"
   ansible.builtin.file:
     path: /mnt/cephfs/{{ nfscephfs_homes }}
